@@ -1,1 +1,4 @@
-backend/src/main/resources/application.properties
+.env
+.env.local
+backend/.env
+backend/.env.local

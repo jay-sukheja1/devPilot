@@ -236,6 +236,7 @@ export function GhostButtonLink({
       variant="ghost"
       size="sm"
       className={className}
+      nativeButton={false}
       render={<Link href={href} />}
     >
       {children}

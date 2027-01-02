@@ -1,7 +1,10 @@
 package devpilot.backend.services.ai;
 
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.model.ChatModel;
@@ -38,6 +41,11 @@ public class ChatStreamHandler {
 
         SseEmitter emitter = new SseEmitter(RagSettings.STREAM_TIMEOUT_MS);
         StringBuilder fullReply = new StringBuilder();
+        AtomicBoolean finished = new AtomicBoolean(false);
+
+        emitter.onCompletion(() -> finished.set(true));
+        emitter.onTimeout(() -> finished.set(true));
+        emitter.onError(err -> finished.set(true));
 
         try {
             emitter.send(SseEmitter.event()
@@ -51,37 +59,44 @@ public class ChatStreamHandler {
                     .user(userPrompt)
                     .stream()
                     .content()
-                    .doOnNext(token -> appendToken(emitter, fullReply, token))
-                    .doOnError(err -> {
-                        log.error("Chat stream error", err);
-                        emitter.completeWithError(err);
-                    })
-                    .doOnComplete(() -> completeStream(
-                            emitter, sessionId, fullReply, citations))
-                    .subscribe();
+                    .subscribe(
+                            token -> appendToken(emitter, finished, fullReply, token),
+                            err -> failStream(emitter, finished, err),
+                            () -> completeStream(emitter, finished, sessionId, fullReply, citations));
         } catch (Exception ex) {
-            emitter.completeWithError(ex);
+            failStream(emitter, finished, ex);
         }
 
         return emitter;
     }
 
-    private void appendToken(SseEmitter emitter, StringBuilder fullReply, String token) {
+    private void appendToken(
+            SseEmitter emitter,
+            AtomicBoolean finished,
+            StringBuilder fullReply,
+            String token) {
+        if (finished.get()) {
+            return;
+        }
         fullReply.append(token);
         try {
             emitter.send(SseEmitter.event()
                     .name("token")
                     .data(token, MediaType.APPLICATION_JSON));
         } catch (Exception ex) {
-            throw new IllegalStateException(ex);
+            throw new IllegalStateException("Failed to send SSE token", ex);
         }
     }
 
     private void completeStream(
             SseEmitter emitter,
+            AtomicBoolean finished,
             UUID sessionId,
             StringBuilder fullReply,
             List<CitationDto> citations) {
+        if (!finished.compareAndSet(false, true)) {
+            return;
+        }
         try {
             ChatMessage assistant = chatMessageRepository.save(ChatMessage.builder()
                     .sessionId(sessionId)
@@ -96,7 +111,30 @@ public class ChatStreamHandler {
             emitter.send(SseEmitter.event().name("done").data("[DONE]"));
             emitter.complete();
         } catch (Exception ex) {
-            emitter.completeWithError(ex);
+            log.error("Failed to finalize chat stream", ex);
+            emitter.complete();
+        }
+    }
+
+    private void failStream(SseEmitter emitter, AtomicBoolean finished, Throwable err) {
+        log.error("Chat stream error", err);
+        if (!finished.compareAndSet(false, true)) {
+            return;
+        }
+        Throwable cause = err instanceof CompletionException && err.getCause() != null
+                ? err.getCause()
+                : err;
+        String message = cause.getMessage() != null && !cause.getMessage().isBlank()
+                ? cause.getMessage()
+                : "Failed to generate response";
+        try {
+            emitter.send(SseEmitter.event()
+                    .name("error")
+                    .data(Map.of("message", message), MediaType.APPLICATION_JSON));
+        } catch (Exception sendEx) {
+            log.debug("Could not send SSE error event", sendEx);
+        } finally {
+            emitter.complete();
         }
     }
 

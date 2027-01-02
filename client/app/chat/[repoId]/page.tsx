@@ -1,11 +1,11 @@
 "use client";
 
-import { use } from "react";
+import { Suspense, use } from "react";
 
-import { RequireAuth } from "@/components/providers/require-auth";
-import ChatView from "@/components/chat/chat-view";
+import RequireAuth from "@/components/providers/require-auth";
+import { ChatView } from "@/components/chat/chat-view";
 
-export default function ChatPage({
+function ChatPageContent({
   params,
 }: {
   params: Promise<{ repoId: string }>;
@@ -16,5 +16,17 @@ export default function ChatPage({
     <RequireAuth>
       <ChatView repoId={repoId} />
     </RequireAuth>
+  );
+}
+
+export default function ChatPage({
+  params,
+}: {
+  params: Promise<{ repoId: string }>;
+}) {
+  return (
+    <Suspense fallback={null}>
+      <ChatPageContent params={params} />
+    </Suspense>
   );
 }

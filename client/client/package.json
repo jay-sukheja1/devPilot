@@ -1,0 +1,5 @@
+{
+  "dependencies": {
+    "@streamdown/code": "^2.0.2"
+  }
+}

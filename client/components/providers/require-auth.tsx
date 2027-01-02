@@ -6,7 +6,11 @@ import React, { useEffect } from "react";
 import { useCurrentUser } from "@/hooks/use-auth";
 import { Spinner } from "@/components/ui/spinner";
 
-export function RequireAuth({ children }: { children: React.ReactNode }) {
+export default function RequireAuth({
+  children,
+}: {
+  children: React.ReactNode;
+}) {
   const { data: user, isLoading, isError } = useCurrentUser();
   const router = useRouter();
 
